@@ -35,10 +35,19 @@ void list_insert_after(ListNode *node, ListNode *after);
 // Insert ListNode node before ListNode before in a doubly linked list.
 void list_insert_before(ListNode *node, ListNode *before);
 
+/*
+ * Iterate a NULL-terminated linear list. The termination check needs to
+ * compare the raw ListNode pointer (head.next ... NULL) rather than the
+ * container-of'd address &(ptr->member), because modern GCC treats
+ * &(ptr->member) as "always non-NULL" under -O2 (deref of NULL is UB),
+ * which strips the loop's terminator and walks one past the end.
+ * The trick: stash the raw next pointer in a hidden variable on each
+ * step so the compiler can't optimise away the NULL test.
+ */
 #define list_for_each(ptr, head, member)                                \
-	for ((ptr) = container_of((head).next, typeof(*(ptr)), member); \
-		&((ptr)->member);                                       \
-		(ptr) = container_of((ptr)->member.next,                \
-			typeof(*(ptr)), member))
+	for (ListNode *_lfe_n = (head).next;                            \
+	     _lfe_n && ((ptr) = container_of(_lfe_n, typeof(*(ptr)),    \
+					     member), 1);               \
+	     _lfe_n = (ptr)->member.next)
 
 #endif /* __BASE_LIST_H__ */

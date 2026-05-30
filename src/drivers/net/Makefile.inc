@@ -13,6 +13,9 @@
 
 net-$(CONFIG_DRIVER_NET_IPQ806X) += athrs17_phy.c
 net-$(CONFIG_DRIVER_NET_IPQ806X) += ipq806x.c
+net-$(CONFIG_DRIVER_NET_IPQ4019) += ipq4019.c
+net-$(CONFIG_DRIVER_NET_IPQ4019) += ipq4019_mdio.c
+net-$(CONFIG_DRIVER_NET_IPQ4019) += ipq4019_psgmii.c
 net-y += asix.c
 net-y += mii.c
 net-y += net.c

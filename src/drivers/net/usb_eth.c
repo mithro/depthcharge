@@ -132,7 +132,16 @@ static int usb_eth_driver_register(void)
 	list_insert_after(&usb_eth_driver.list_node,
 			  &generic_usb_drivers);
 
+	/*
+	 * Only scan USB for an ethernet dongle if a USB-ethernet driver is
+	 * actually enabled. Otherwise the poll would call dc_usb_initialize()
+	 * pointlessly -- which data-aborts on gale, where the xHCI isn't
+	 * powered in the netboot/recovery context -- and starve the onboard
+	 * (IPQ4019) net poller.
+	 */
+#if CONFIG_DRIVER_NET_ASIX || CONFIG_DRIVER_NET_SMSC95XX
 	list_insert_after(&net_poller.list_node, &net_pollers);
+#endif
 
 	return 0;
 }

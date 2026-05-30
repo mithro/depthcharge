@@ -17,3 +17,7 @@ config DRIVER_NET_ASIX
 config DRIVER_NET_IPQ806X
 	bool "IPQ806x ethernet controller"
 	default n
+
+config DRIVER_NET_IPQ4019
+	bool "IPQ4019 ESS EDMA ethernet controller"
+	default n
