@@ -43,6 +43,12 @@ static const uint16_t DhcpClientPort = 68;
 // Wait for a response for 3 seconds before resending a request.
 static const uint64_t DhcpRespTimeoutUs = 3 * 1000 * 1000;
 
+// How many resend rounds to attempt before giving up. With the 3 s
+// per-round timeout above, 4 rounds = ~12 s total before dhcp_request
+// returns failure to its caller (so the netboot path can fall through
+// to vboot_select_and_load_kernel on a network with no DHCP responder).
+static const int DhcpMaxResends = 4;
+
 typedef struct __attribute__((packed)) DhcpPacket
 {
 	uint8_t opcode;
@@ -358,8 +364,12 @@ static void dhcp_callback(void)
 	dhcp_in_ready = 1;
 }
 
-static void dhcp_send_packet(struct uip_udp_conn *conn, const char *name,
-			     DhcpPacket *out, DhcpPacket *in)
+// Returns 0 on success, non-zero if DhcpMaxResends rounds elapsed
+// without a reply. Callers must propagate the failure so the netboot
+// path can fall through to vboot_select_and_load_kernel() when no
+// DHCP responder is present.
+static int dhcp_send_packet(struct uip_udp_conn *conn, const char *name,
+			    DhcpPacket *out, DhcpPacket *in)
 {
 	// Send the outbound packet.
 	printf("Sending %s... ", name);
@@ -372,8 +382,10 @@ static void dhcp_send_packet(struct uip_udp_conn *conn, const char *name,
 	dhcp_out = out;
 	dhcp_in_ready = 0;
 
-	// Poll network driver until we get a reply. Resend periodically.
+	// Poll network driver until we get a reply. Resend periodically,
+	// up to DhcpMaxResends times, then give up.
 	net_set_callback(&dhcp_callback);
+	int resends = 0;
 	for (;;) {
 		uint64_t start = timer_us(0);
 		do {
@@ -382,11 +394,17 @@ static void dhcp_send_packet(struct uip_udp_conn *conn, const char *name,
 			 timer_us(start) < DhcpRespTimeoutUs);
 		if (dhcp_in_ready)
 			break;
+		if (++resends > DhcpMaxResends) {
+			net_set_callback(NULL);
+			printf("timed out after %d retries.\n", DhcpMaxResends);
+			return 1;
+		}
 		// No response, try again.
 		uip_udp_packet_send(conn, out, sizeof(*out));
 	}
 	net_set_callback(NULL);
 	printf("done.\n");
+	return 0;
 }
 
 static void dhcp_prep_packet(DhcpPacket *packet, uint32_t transaction_id)
@@ -455,7 +473,8 @@ int dhcp_request(uip_ipaddr_t *next_ip, uip_ipaddr_t *server_ip,
 	dhcp_add_option(&options, DhcpTagMaximumDhcpMessageSize,
 			&max_size, sizeof(max_size), &remaining);
 	dhcp_add_option(&options, DhcpTagEndOfList, NULL, 0, &remaining);
-	dhcp_send_packet(conn, "DHCP discover", &out, &in);
+	if (dhcp_send_packet(conn, "DHCP discover", &out, &in))
+		return 1;
 
 	// Extract the DHCP server id.
 	uint32_t server_id;
@@ -484,7 +503,10 @@ int dhcp_request(uip_ipaddr_t *next_ip, uip_ipaddr_t *server_ip,
 	dhcp_add_option(&options, DhcpTagServerIdentifier,
 			&server_id, sizeof(server_id), &remaining);
 	dhcp_add_option(&options, DhcpTagEndOfList, NULL, 0, &remaining);
-	dhcp_send_packet(conn, "DHCP request", &out, &in);
+	if (dhcp_send_packet(conn, "DHCP request", &out, &in)) {
+		dhcp_state = DhcpInit;
+		return 1;
+	}
 
 	DhcpMessageType type;
 	if (dhcp_process_options(&in, OptionOverloadNone, &dhcp_get_type,
