@@ -50,6 +50,22 @@ config KERNEL_FIT_FDT_ADDR
 	help
 	  Where to put the updated device tree when booting a FIT image.
 
+config KERNEL_FIT_RAMDISK_ADDR
+	hex "FIT ramdisk relocation address (0 = leave in place)."
+	depends on KERNEL_FIT
+	default 0
+	help
+	  If non-zero, fit_add_ramdisk() will memmove the ramdisk to this
+	  physical address before pointing the kernel at it via
+	  linux,initrd-start/end. Use when the FIT data buffer overlaps
+	  with the kernel's init/early-boot region — e.g. on IPQ4019
+	  (gale) where the FIT lands in low DRAM that the kernel reserves
+	  for its own __init_text, causing the kernel to log
+	  "INITRD overlaps in-use memory region — disabling initrd".
+	  Pick an address comfortably above the kernel image and FDT but
+	  below depthcharge's own runtime base. For gale (DRAM
+	  0x80000000-0x88000000, FDT at 0x86000000), 0x86100000 is safe.
+
 config ANDROID_DT_FIXUP
 	bool "Fixup device tree with properties for Android"
 	default n

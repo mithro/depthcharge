@@ -190,8 +190,27 @@ void fit_add_ramdisk(DeviceTree *tree, void *ramdisk_addr, size_t ramdisk_size)
 	const char *path[] = { "chosen", NULL };
 	DeviceTreeNode *node = dt_find_node(tree->root, path, NULL, NULL, 1);
 
-	/* Warning: this assumes the ramdisk is currently located below 4GiB. */
-	u32 start = (uintptr_t)ramdisk_addr;
+	/* If CONFIG_KERNEL_FIT_RAMDISK_ADDR is set, relocate the ramdisk
+	 * to that physical address before pointing the kernel at it.
+	 * Without this, the kernel sees an initrd embedded in the FIT
+	 * buffer (which sits in low DRAM near the kernel's __init pages)
+	 * and prints "INITRD: 0x...+0x... overlaps in-use memory region
+	 * — disabling initrd". Relocating to high DRAM avoids that.
+	 *
+	 * memmove (not memcpy) because src and dst CAN overlap if the
+	 * FIT happens to land near the relocation target — a future
+	 * board with a different CONFIG_BASE_ADDRESS might exercise this. */
+	void *dst = ramdisk_addr;
+	if (CONFIG_KERNEL_FIT_RAMDISK_ADDR != 0 &&
+	    (void *)(uintptr_t)CONFIG_KERNEL_FIT_RAMDISK_ADDR != ramdisk_addr) {
+		dst = (void *)(uintptr_t)CONFIG_KERNEL_FIT_RAMDISK_ADDR;
+		printf("fit: relocating ramdisk %p -> %p (%zu bytes)\n",
+		       ramdisk_addr, dst, ramdisk_size);
+		memmove(dst, ramdisk_addr, ramdisk_size);
+	}
+
+	/* Warning: this assumes the ramdisk is located below 4GiB. */
+	u32 start = (uintptr_t)dst;
 	u32 end = start + ramdisk_size;
 
 	dt_add_u32_prop(node, "linux,initrd-start", start);
