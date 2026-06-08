@@ -12,6 +12,7 @@
 ##
 
 netboot-y += dhcp.c
+netboot-y += emmc_fallback.c
 netboot-y += netboot.c
 netboot-y += params.c
 netboot-y += tftp.c

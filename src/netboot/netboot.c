@@ -32,6 +32,7 @@
 #include "netboot/dhcp.h"
 #include "netboot/netboot.h"
 #include "netboot/params.h"
+#include "netboot/emmc_fallback.h"
 #include "netboot/tftp.h"
 #include "vboot/boot.h"
 #include "vboot/util/flag.h"
@@ -111,9 +112,27 @@ int try_dhcp(uip_ipaddr_t *my_ip,
 	return 0;
 }
 
-void netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
+/* v22: How long to wait for ethernet link before giving up on TFTP and
+ * falling back to eMMC vboot. The Pi-side dnsmasq comes up fast, so 15 s
+ * is comfortable; without a link partner this is the maximum hang the
+ * user sees before the eMMC kernel boots. */
+#define NETBOOT_LINK_TIMEOUT_MS  15000
+
+/* v22: How many DHCP discover/request rounds to attempt before giving
+ * up. try_dhcp's own retry interval is several seconds, so 4 rounds is
+ * roughly 30 s of trying. */
+#define NETBOOT_DHCP_MAX_TRIES  4
+
+/* Returns 0 on a successful boot handoff (which usually never returns),
+ * non-zero on any TFTP/DHCP/link failure so the caller can fall back
+ * to eMMC vboot. */
+int netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 {
-	net_wait_for_link();
+	if (net_wait_for_link_timeout(NETBOOT_LINK_TIMEOUT_MS)) {
+		printf("netboot: no link; aborting and letting caller "
+		       "fall back to eMMC vboot.\n");
+		return 1;
+	}
 
 	// Start up the network stack.
 	uip_init();
@@ -121,8 +140,16 @@ void netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 	// Find out who we are.
 	uip_ipaddr_t my_ip, next_ip, server_ip;
 	const char *dhcp_bootfile;
-	while (try_dhcp(&my_ip, &next_ip, &server_ip, &dhcp_bootfile))
-		printf("Dhcp failed, retrying.\n");
+	int dhcp_tries = 0;
+	while (try_dhcp(&my_ip, &next_ip, &server_ip, &dhcp_bootfile)) {
+		if (++dhcp_tries >= NETBOOT_DHCP_MAX_TRIES) {
+			printf("netboot: DHCP failed %d times; falling back "
+			       "to eMMC vboot.\n", dhcp_tries);
+			return 1;
+		}
+		printf("Dhcp failed, retrying (%d/%d).\n",
+		       dhcp_tries, NETBOOT_DHCP_MAX_TRIES);
+	}
 
 	if (!tftp_ip) {
 		tftp_ip = &next_ip;
@@ -143,10 +170,10 @@ void netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 	}
 
 	if (tftp_read(payload, tftp_ip, bootfile, &size, MaxPayloadSize)) {
-		printf("Tftp failed.\n");
+		printf("Tftp failed; falling back to eMMC vboot.\n");
 		if (dhcp_release(server_ip))
 			printf("Dhcp release failed.\n");
-		halt();
+		return 1;
 	}
 	printf("The bootfile was %d bytes long.\n", size);
 
@@ -171,7 +198,7 @@ void netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 	// We're done on the network, so release our IP.
 	if (dhcp_release(server_ip)) {
 		printf("Dhcp release failed.\n");
-		halt();
+		return 1;
 	}
 
 	// Add tftp server IP into command line.
@@ -179,7 +206,7 @@ void netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 	int cmd_line_size = strlen(cmd_line);
 	if (cmd_line_size + sizeof(def_tftp_cmdline) - 1 >= sizeof(cmd_line)) {
 		printf("Out of space adding TFTP server IP to the command line.\n");
-		return;
+		return 1;
 	}
 	sprintf(&cmd_line[cmd_line_size], " tftpserverip=%d.%d.%d.%d",
 		uip_ipaddr1(tftp_ip), uip_ipaddr2(tftp_ip),
@@ -193,6 +220,11 @@ void netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 	};
 
 	boot(&bi);
+
+	/* boot() only returns on failure to actually hand off to the
+	 * kernel (e.g. malformed FIT). Treat that as "TFTP path failed,
+	 * try eMMC". */
+	return 1;
 }
 
 int main(void) __attribute__((weak, alias("netboot_entry")));
@@ -225,10 +257,22 @@ int netboot_entry(void)
 				&bootfile, &argsfile))
 		printf("ERROR: Failed to read netboot parameters from flash\n");
 
-	netboot(tftp_ip, bootfile, argsfile, cmd_line);
+	/* v22: try TFTP first. netboot() now returns non-zero on failure
+	 * (link timeout / DHCP timeout / TFTP fail / malformed FIT)
+	 * instead of halting. If it returns, fall back to vboot from the
+	 * eMMC kernel partition — gale ships with OpenWrt installed
+	 * there after the user's factory.bin → /dev/mmcblk0 dd. */
+	if (!netboot(tftp_ip, bootfile, argsfile, cmd_line)) {
+		printf("Got to the end!\n");
+		halt();
+	}
 
-	// We should never get here.
-	printf("Got to the end!\n");
+	printf("\n=== Falling back to eMMC kernel partition ===\n");
+	/* emmc_boot_kernel_fallback returns only on failure (it hands off
+	 * to the kernel on success, never returning). */
+	emmc_boot_kernel_fallback(cmd_line);
+
+	printf("eMMC fallback also failed; halting.\n");
 	halt();
 	return 0;
 }
