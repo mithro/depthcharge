@@ -45,22 +45,36 @@ static int install_coreboot_data(DeviceTreeFixup *fixup, DeviceTree *tree)
 			break;
 		}
 	}
-	if (!cbmem_range)
-		return 1;
 
 	u64 reg_addrs[2];
 	u64 reg_sizes[2];
+	int reg_count = 0;
 
-	// First 'reg' address range is the coreboot table.
-	reg_addrs[0] = (uintptr_t)lib_sysinfo.header;
-	reg_sizes[0] = lib_sysinfo.header->header_bytes +
-		       lib_sysinfo.header->table_bytes;
+	/* First 'reg' is the coreboot table itself — the kernel driver
+	 * only needs this one to bind. (Without it, the driver gets
+	 * -EINVAL from devm_platform_ioremap_resource() and refuses to
+	 * probe, which is what was happening on gale because the
+	 * CB_MEM_TABLE memrange below was absent on some SoCs.) */
+	if (lib_sysinfo.header) {
+		reg_addrs[reg_count] = (uintptr_t)lib_sysinfo.header;
+		reg_sizes[reg_count] = lib_sysinfo.header->header_bytes +
+				       lib_sysinfo.header->table_bytes;
+		reg_count++;
+	}
 
-	// Second is the CBMEM area (which usually includes the coreboot table).
-	reg_addrs[1] = cbmem_range->base;
-	reg_sizes[1] = cbmem_range->size;
+	/* Second 'reg' (optional) is the full CBMEM area — only included
+	 * if coreboot emitted a CB_MEM_TABLE memrange. The kernel uses
+	 * this for cbmem_console etc. but doesn't fail if it's missing. */
+	if (cbmem_range) {
+		reg_addrs[reg_count] = cbmem_range->base;
+		reg_sizes[reg_count] = cbmem_range->size;
+		reg_count++;
+	}
 
-	dt_add_reg_prop(coreboot_node, reg_addrs, reg_sizes, 2,
+	if (reg_count == 0)
+		return 1;
+
+	dt_add_reg_prop(coreboot_node, reg_addrs, reg_sizes, reg_count,
 			addr_cells, size_cells);
 
 	// Expose board ID and RAM code exported from coreboot to userspace.
