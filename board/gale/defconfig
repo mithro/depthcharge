@@ -35,14 +35,22 @@ CONFIG_DRIVER_BUS_I2C_IPQ40XX=y
 CONFIG_DRIVER_BUS_SPI_IPQ40XX=y
 CONFIG_DRIVER_FLASH_SPI=y
 CONFIG_DRIVER_GPIO_IPQ40XX=y
-CONFIG_DRIVER_INPUT_USB=y
+# CONFIG_DRIVER_INPUT_USB and CONFIG_DRIVER_SOUND_ROUTE are deliberately
+# omitted: this is a headless router, the dev-mode beep / USB keyboard
+# paths never run, and dropping them buys ~10 KiB so the
+# TFTP-first-augmented depthcharge.payload fits in FW_MAIN_A's CBFS.
 CONFIG_DRIVER_POWER_IPQ40XX=y
-CONFIG_DRIVER_SOUND_ROUTE=y
 CONFIG_DRIVER_STORAGE_IPQ_40XX=y
 CONFIG_DRIVER_STORAGE_MMC=y
 CONFIG_DRIVER_TPM_SLB9635_I2C=y
 CONFIG_DRIVER_VIDEO_WW_RING=y
 CONFIG_DRIVER_NET_IPQ4019=y
+
+# Try TFTP netboot before falling through to vboot_select_and_load_kernel.
+# Links the netboot/net/uip subsystems into the standard depthcharge
+# payload; netboot() runs first, and on any failure main() proceeds
+# to the normal eMMC-backed vboot flow exactly as on stock.
+CONFIG_TRY_NETBOOT_FIRST=y
 
 CONFIG_HEADLESS=y
 CONFIG_NV_STORAGE_FLASH=y

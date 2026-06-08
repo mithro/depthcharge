@@ -32,6 +32,10 @@
 #include "vboot/util/flag.h"
 #include "vboot/util/vboot_handoff.h"
 
+#if CONFIG_TRY_NETBOOT_FIRST
+#include "netboot/netboot.h"
+#endif
+
 void  __attribute__((weak)) vboot_try_fastboot(void)
 {
 	/* Default weak implementation. */
@@ -119,6 +123,16 @@ int main(void)
 		bcb_handle_command();
 
 	timestamp_add_now(TS_VB_SELECT_AND_LOAD_KERNEL);
+
+#if CONFIG_TRY_NETBOOT_FIRST
+	/* Try TFTP netboot before falling through to the standard
+	 * vboot-from-eMMC flow. netboot() returns only on failure
+	 * (no link / DHCP fail / TFTP fail / malformed FIT). On
+	 * success boot() hands off to the kernel and never returns. */
+	printf("netboot: trying TFTP before vboot kernel select...\n");
+	(void)netboot(NULL, NULL, NULL, NULL);
+	printf("netboot: returned; proceeding with vboot kernel select.\n");
+#endif
 
 	// Select a kernel and boot it.
 	if (vboot_select_and_load_kernel())

@@ -32,7 +32,6 @@
 #include "netboot/dhcp.h"
 #include "netboot/netboot.h"
 #include "netboot/params.h"
-#include "netboot/emmc_fallback.h"
 #include "netboot/tftp.h"
 #include "vboot/boot.h"
 #include "vboot/util/flag.h"
@@ -112,43 +111,36 @@ int try_dhcp(uip_ipaddr_t *my_ip,
 	return 0;
 }
 
-/* v22: How long to wait for ethernet link before giving up on TFTP and
- * falling back to eMMC vboot. The Pi-side dnsmasq comes up fast, so 15 s
- * is comfortable; without a link partner this is the maximum hang the
- * user sees before the eMMC kernel boots. */
+/* How long to wait for ethernet link before giving up on TFTP and
+ * letting the caller fall through to the normal vboot kernel select.
+ * Without a link partner this is the maximum hang the user sees before
+ * the eMMC kernel boots. */
 #define NETBOOT_LINK_TIMEOUT_MS  15000
 
-/* v22: How many DHCP discover/request rounds to attempt before giving
- * up. try_dhcp's own retry interval is several seconds, so 4 rounds is
- * roughly 30 s of trying. */
-#define NETBOOT_DHCP_MAX_TRIES  4
-
 /* Returns 0 on a successful boot handoff (which usually never returns),
- * non-zero on any TFTP/DHCP/link failure so the caller can fall back
- * to eMMC vboot. */
+ * non-zero on any TFTP/DHCP/link failure so the caller can fall through
+ * to vboot_select_and_load_kernel(). */
 int netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 {
 	if (net_wait_for_link_timeout(NETBOOT_LINK_TIMEOUT_MS)) {
-		printf("netboot: no link; aborting and letting caller "
-		       "fall back to eMMC vboot.\n");
+		printf("netboot: no link; letting caller fall through "
+		       "to vboot kernel select.\n");
 		return 1;
 	}
 
 	// Start up the network stack.
 	uip_init();
 
-	// Find out who we are.
+	// Find out who we are. Single attempt — caller falls through on
+	// failure rather than retrying here. (NB: dhcp_send_packet has its
+	// own internal resend loop with no max, so a missing DHCP server
+	// will hang here forever — see the netboot dhcp_send_packet task
+	// for the upstream fix that bounds that loop.)
 	uip_ipaddr_t my_ip, next_ip, server_ip;
 	const char *dhcp_bootfile;
-	int dhcp_tries = 0;
-	while (try_dhcp(&my_ip, &next_ip, &server_ip, &dhcp_bootfile)) {
-		if (++dhcp_tries >= NETBOOT_DHCP_MAX_TRIES) {
-			printf("netboot: DHCP failed %d times; falling back "
-			       "to eMMC vboot.\n", dhcp_tries);
-			return 1;
-		}
-		printf("Dhcp failed, retrying (%d/%d).\n",
-		       dhcp_tries, NETBOOT_DHCP_MAX_TRIES);
+	if (try_dhcp(&my_ip, &next_ip, &server_ip, &dhcp_bootfile)) {
+		printf("netboot: DHCP failed; falling through to vboot.\n");
+		return 1;
 	}
 
 	if (!tftp_ip) {
@@ -257,22 +249,14 @@ int netboot_entry(void)
 				&bootfile, &argsfile))
 		printf("ERROR: Failed to read netboot parameters from flash\n");
 
-	/* v22: try TFTP first. netboot() now returns non-zero on failure
-	 * (link timeout / DHCP timeout / TFTP fail / malformed FIT)
-	 * instead of halting. If it returns, fall back to vboot from the
-	 * eMMC kernel partition — gale ships with OpenWrt installed
-	 * there after the user's factory.bin → /dev/mmcblk0 dd. */
-	if (!netboot(tftp_ip, bootfile, argsfile, cmd_line)) {
-		printf("Got to the end!\n");
-		halt();
-	}
+	/* netboot() returns only on failure (link timeout / DHCP fail /
+	 * TFTP fail / malformed FIT). The standalone netboot.payload
+	 * variant has no other boot path, so we just halt on failure.
+	 * The "TFTP-then-fall-through-to-eMMC" path lives in the standard
+	 * depthcharge.payload via CONFIG_TRY_NETBOOT_FIRST instead. */
+	netboot(tftp_ip, bootfile, argsfile, cmd_line);
 
-	printf("\n=== Falling back to eMMC kernel partition ===\n");
-	/* emmc_boot_kernel_fallback returns only on failure (it hands off
-	 * to the kernel on success, never returning). */
-	emmc_boot_kernel_fallback(cmd_line);
-
-	printf("eMMC fallback also failed; halting.\n");
+	printf("netboot failed; halting.\n");
 	halt();
 	return 0;
 }

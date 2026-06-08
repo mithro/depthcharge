@@ -10,3 +10,19 @@
 ## MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 ## GNU General Public License for more details.
 
+config TRY_NETBOOT_FIRST
+	bool "Try TFTP netboot before vboot kernel select"
+	default n
+	help
+	  When enabled, the standard depthcharge payload calls netboot()
+	  before vboot_select_and_load_kernel(). If TFTP succeeds the
+	  kernel boots from the TFTP image and never returns. If it fails
+	  for any reason (no link / DHCP failure / TFTP failure /
+	  malformed FIT), main() falls through to the normal
+	  vboot_select_and_load_kernel() path so the kernel is loaded
+	  from the eMMC kernel partition exactly as on stock.
+
+	  Enabling this links the netboot subsystem (netboot-objs,
+	  net-objs, uip-objs) into the standard depthcharge binary, plus
+	  any board-specific net drivers (e.g. DRIVER_NET_IPQ4019 for
+	  gale). Increases the binary by ~50-100 KiB.

@@ -81,10 +81,19 @@ $(notdir $1)_unified: $1.bin $1.payload
 PHONY += $(notdir $1)_unified
 endef
 
-$(eval $(call declare_ro_rw,$(DEPTHCHARGE),$$$$(depthcharge-objs), \
-	$$$$(readonly-objs),$$$$(readwrite-objs),))
+# If CONFIG_TRY_NETBOOT_FIRST is set, the standard depthcharge payload
+# links in the netboot subsystem so src/vboot/main.c can call netboot()
+# before vboot_select_and_load_kernel(). Otherwise the depthcharge
+# build is exactly as upstream.
+DEPTHCHARGE_NETBOOT_DEPS :=
+ifeq ($(CONFIG_TRY_NETBOOT_FIRST),y)
+DEPTHCHARGE_NETBOOT_DEPS := $$$$(netboot-objs) $$$$(net-objs) $$$$(uip-objs)
+endif
+
+$(eval $(call declare_ro_rw,$(DEPTHCHARGE),$$$$(depthcharge-objs) \
+	$(DEPTHCHARGE_NETBOOT_DEPS),$$$$(readonly-objs),$$$$(readwrite-objs),))
 $(eval $(call declare_unified,$(DEPTHCHARGE),$$$$(depthcharge-objs) \
-	$$$$(unified-objs),))
+	$(DEPTHCHARGE_NETBOOT_DEPS) $$$$(unified-objs),))
 
 $(eval $(call declare_unified,$(NETBOOT),$$$$(depthcharge-objs) \
 	$$$$(netboot-objs) $$$$(net-objs) $$$$(uip-objs),))
