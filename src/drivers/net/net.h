@@ -46,6 +46,10 @@ NetDevice *net_get_device(void);
 void net_poll(void);
 int net_send(void *buf, uint16_t len);
 void net_wait_for_link(void);
+/* Wait at most timeout_ms milliseconds for any registered net device
+ * to report ready. timeout_ms == 0 → wait forever (legacy behaviour).
+ * Returns 0 on link-up, 1 on timeout. */
+int net_wait_for_link_timeout(uint32_t timeout_ms);
 const uip_eth_addr *net_get_mac(void);
 
 extern ListNode net_pollers;

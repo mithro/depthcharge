@@ -67,7 +67,22 @@ NetDevice *net_get_device(void)
 
 void net_wait_for_link(void)
 {
-	printf("Waiting for link\n");
+	(void)net_wait_for_link_timeout(0);
+}
+
+/* Wait up to timeout_ms milliseconds for any registered net device to
+ * report ready. Returns 0 on link-up, 1 on timeout. A timeout of 0
+ * means wait forever (matches the old net_wait_for_link behavior).
+ *
+ * Added for the TFTP-then-eMMC-fallback netboot path: if the ethernet
+ * cable isn't connected we want to give up on TFTP and try eMMC
+ * vboot rather than hanging in the link-up spin. */
+int net_wait_for_link_timeout(uint32_t timeout_ms)
+{
+	uint64_t start = timer_us(0);
+
+	printf("Waiting for link%s\n",
+	       timeout_ms ? " (with timeout)" : "");
 
 	while (1) {
 		NetPoller *net_poller;
@@ -89,7 +104,16 @@ void net_wait_for_link(void)
 				 */
 				mdelay(200);
 				printf("done.\n");
-				return;
+				return 0;
+			}
+		}
+
+		if (timeout_ms) {
+			uint64_t elapsed_us = timer_us(0) - start;
+			if (elapsed_us / 1000 >= timeout_ms) {
+				printf("net_wait_for_link timed out after %u ms.\n",
+				       timeout_ms);
+				return 1;
 			}
 		}
 	}
