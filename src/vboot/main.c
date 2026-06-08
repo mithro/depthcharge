@@ -37,7 +37,7 @@ void  __attribute__((weak)) vboot_try_fastboot(void)
 	/* Default weak implementation. */
 }
 
-static int vboot_init_handoff()
+static int vboot_init_handoff(void)
 {
 	struct vboot_handoff *vboot_handoff;
 
