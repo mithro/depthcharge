@@ -27,12 +27,35 @@
 
 #define GCNT_PSHOLD		((void *)0x004AB000u)
 
+/*
+ * KPSS watchdog (qcom,kpss-wdt-ipq4019 @ 0xB017000, sleep-clock driven).
+ * Register layout and arming sequence per U-Boot/Linux qcom-wdt (kpss):
+ * disable, reset counter, program bark/bite, enable. A bite resets the
+ * whole SoC through SBL -- the same mechanism the shipping OS uses to
+ * reboot ipq40xx, with no dependence on PSHOLD board wiring.
+ */
+#define KPSS_WDT_BASE		((void *)0x0B017000u)
+#define KPSS_WDT_RST		(KPSS_WDT_BASE + 0x04)
+#define KPSS_WDT_EN		(KPSS_WDT_BASE + 0x08)
+#define KPSS_WDT_BARK_TIME	(KPSS_WDT_BASE + 0x10)
+#define KPSS_WDT_BITE_TIME	(KPSS_WDT_BASE + 0x14)
+#define KPSS_WDT_SLEEP_HZ	32768
 
 static int ipq40xx_cold_reboot(struct PowerOps *me)
 {
-	writel(0, TCSR_BOOT_MISC_DETECT);
-	writel(0, TCSR_RESET_DEBUG_SW_ENTRY);
-	writel(0, GCNT_PSHOLD);
+	/*
+	 * The legacy TCSR_BOOT_MISC_DETECT / TCSR_RESET_DEBUG_SW_ENTRY /
+	 * GCNT_PSHOLD pokes take an asynchronous external abort on gale
+	 * (bus error, observed DFSR 0x1c06; the abort handler then halts,
+	 * so no reset ever happened and the netboot->eMMC->reboot retry
+	 * loop died here). Use the KPSS watchdog instead: armed with a
+	 * ~250 ms bite, the SoC resets even if later code crashes.
+	 */
+	writel(0, KPSS_WDT_EN);
+	writel(1, KPSS_WDT_RST);
+	writel(KPSS_WDT_SLEEP_HZ / 8, KPSS_WDT_BARK_TIME);
+	writel(KPSS_WDT_SLEEP_HZ / 4, KPSS_WDT_BITE_TIME);
+	writel(1, KPSS_WDT_EN);
 
 	for (;;)
 		;
