@@ -132,10 +132,10 @@ int netboot(uip_ipaddr_t *tftp_ip, char *bootfile, char *argsfile, char *args)
 	uip_init();
 
 	// Find out who we are. Single attempt — caller falls through on
-	// failure rather than retrying here. (NB: dhcp_send_packet has its
-	// own internal resend loop with no max, so a missing DHCP server
-	// will hang here forever — see the netboot dhcp_send_packet task
-	// for the upstream fix that bounds that loop.)
+	// failure rather than retrying here. dhcp_send_packet bounds its
+	// own resends (DhcpMaxResends rounds of DhcpRespTimeoutUs), as does
+	// tftp_read (TftpMaxResends/TftpRespTimeoutUs), so every path out
+	// of netboot() terminates.
 	uip_ipaddr_t my_ip, next_ip, server_ip;
 	const char *dhcp_bootfile;
 	if (try_dhcp(&my_ip, &next_ip, &server_ip, &dhcp_bootfile)) {

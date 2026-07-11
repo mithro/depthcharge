@@ -33,6 +33,21 @@ typedef enum TftpStatus
 	TftpFailure = 2
 } TftpStatus;
 
+// Wait this long for the next data block before resending our last
+// packet (the read request or an ack). Mirrors dhcp.c's
+// DhcpRespTimeoutUs.
+static const uint64_t TftpRespTimeoutUs = 3 * 1000 * 1000;
+
+// How many consecutive timeout rounds (no forward progress) before the
+// transfer is abandoned. Giving up cleanly hands control back to the
+// vboot/eMMC fallback and the boot-level reboot-retry loop, which is
+// the correct recovery. The old loop resent after EVERY empty
+// net_poll() -- no timeout at all -- so a single lost DATA packet
+// turned this client into a line-rate ack cannon (observed live
+// 2026-07-11: ~160k acks/s, each duplicate ack eliciting another DATA
+// resend from the server) that starved its own receive path forever.
+static const int TftpMaxResends = 4;
+
 static TftpStatus tftp_status;
 
 static uint8_t *tftp_dest;
@@ -158,8 +173,16 @@ static void tftp_callback(void)
 	}
 	tftp_total_size += new_data_len;
 
-	// If this block was less than the maximum size, the transfer is done.
+	// If this block was less than the maximum size, the transfer is
+	// done. Ack it (RFC 1350 requires acknowledging the final DATA
+	// packet) so the server closes the transfer instead of retrying.
 	if (new_data_len < TftpMaxBlockSize) {
+		TftpAckPacket ack = {
+			htonw(TftpAck),
+			htonw(tftp_blocknum)
+		};
+		memcpy(uip_appdata, &ack, sizeof(ack));
+		uip_udp_send(sizeof(ack));
 		tftp_status = TftpSuccess;
 		return;
 	}
@@ -223,14 +246,35 @@ int tftp_read(void *dest, uip_ipaddr_t *server_ip, const char *bootfile,
 	tftp_total_size = 0;
 	tftp_max_size = max_size;
 
-	// Poll the network driver until the transaction is done.
+	// Poll the network driver until the transaction is done. Resend
+	// only after TftpRespTimeoutUs without forward progress (mirroring
+	// dhcp_send_packet), and give up after TftpMaxResends consecutive
+	// timeout rounds so the caller can fall through to the eMMC path.
 
 	net_set_callback(&tftp_callback);
+	int resends = 0;
 	while (tftp_status == TftpPending) {
 		tftp_got_response = 0;
-		net_poll();
-		if (tftp_got_response)
+		uint64_t start = timer_us(0);
+		do {
+			net_poll();
+		} while (tftp_status == TftpPending && !tftp_got_response &&
+			 timer_us(start) < TftpRespTimeoutUs);
+		if (tftp_got_response) {
+			// Forward progress: a fresh stall gets a fresh
+			// resend budget.
+			resends = 0;
 			continue;
+		}
+		if (tftp_status != TftpPending)
+			break;
+
+		if (++resends > TftpMaxResends) {
+			printf("TFTP timed out after %d retries.\n",
+			       TftpMaxResends);
+			tftp_status = TftpFailure;
+			break;
+		}
 
 		// No response. Resend our last packet and try again.
 		if (tftp_blocknum == 1) {
